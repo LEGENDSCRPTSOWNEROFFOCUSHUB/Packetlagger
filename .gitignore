@@ -1,0 +1,58 @@
+local packetValue = initValue
+local packetRemote = nil
+local packetPayload = table.create(packetValue, function() end)
+
+local alive = true
+local fireserving = false
+local fireThread = nil
+
+local function stopFireServer()
+    fireserving = false
+    if fireThread then
+        pcall(task.cancel, fireThread)
+        fireThread = nil
+    end
+end
+
+local function startFireServer()
+    if fireserving or not alive then return end
+    if not packetRemote then return end
+
+    fireserving = true
+    fireThread = task.spawn(function()
+        while fireserving and alive do
+            -- Insert your authorized server-side test here.
+            task.wait(0.1)
+        end
+    end)
+end
+
+local function readValue()
+    local n = tonumber(packetPowerBox.Text)
+    if not n then
+        packetPowerBox.Text = tostring(packetValue)
+        return packetValue
+    end
+
+    n = math.clamp(math.floor(n), MIN_V, MAX_V)
+    packetPowerBox.Text = tostring(n)
+    packetValue = n
+    packetPayload = table.create(n, function() end)
+
+    return n
+end
+
+packetPowerBox.FocusLost:Connect(function()
+    readValue()
+    saveCfg("value", packetValue)
+end)
+
+packetToggle.MouseButton1Click:Connect(function()
+    if fireserving then
+        stopFireServer()
+        packetToggle.Text = "OFF"
+    else
+        startFireServer()
+        packetToggle.Text = fireserving and "ON" or "OFF"
+    end
+end)
