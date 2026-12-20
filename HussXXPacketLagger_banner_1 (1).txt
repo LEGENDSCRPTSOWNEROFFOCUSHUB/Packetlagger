@@ -1,0 +1,878 @@
+--[[
+]]
+local _0x49638068 = "OPM-55MT-ER9K-CDDB"
+-- Protected by Opium Obfuscator v5.4 [https://opiumauth.xyz/]
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local localplayer = Players.LocalPlayer
+local MIN_POWER, MAX_POWER = 1000, 200000
+local DEFAULT_POWER = 50000
+local DEFAULT_PACKET_KEY = Enum.KeyCode.M
+local DEFAULT_CFRAME_KEY = Enum.KeyCode.S
+local CONFIG_FILE = "HussXXPacketLagger_cfg.json"
+local WATERMARK_TEXT = "discord.gg/eNKMgeKV8a"
+local function formatPower(n)
+    n = math.floor(n or 0)
+    local digitsStr = math.floor(n / 10)
+    local headStr = tostring(digitsStr)
+    if #headStr <= 3 then
+        return headStr
+    else
+        local headPart = headStr:sub(1, #headStr - 3)
+        local tailPart = headStr:sub(#headStr - 2)
+        return headPart .. "." .. tailPart
+    end
+end
+local function parsePower(text)
+    local cleaned = tostring(text or ""):gsub("[^%d%.]", "")
+    local parts = { }
+    for part in cleaned:gmatch("[^%.]+") do
+        parts[#parts + 1] = part
+    end
+    if #parts == 2 then
+        local joined = parts[1] .. parts[2]
+        return (tonumber(joined) or (DEFAULT_POWER / 10)) * 10
+    elseif #parts == 1 then
+        return tonumber(parts[1]) or DEFAULT_POWER
+    end
+    return DEFAULT_POWER
+end
+local spamRemote
+local function findSpamRemote()
+    if spamRemote and spamRemote.Parent then
+        return spamRemote
+    end
+    local ok, net = pcall( function ()
+        local packages = ReplicatedStorage:FindFirstChild("Packages") or ReplicatedStorage:WaitForChild("Packages", 3)
+        return packages and (packages:FindFirstChild("Net") or packages:WaitForChild("Net", 3))
+    end)
+    if ok and net then
+        local children = net:GetChildren()
+        if children[6] and children[6]:IsA("RemoteEvent") then
+            spamRemote = children[6]
+            return spamRemote
+        end
+        for k2, ev in ipairs(children) do
+            if ev:IsA("RemoteEvent") then
+                spamRemote = ev
+                return spamRemote
+            end
+        end
+    end
+    for k3, ev2 in ipairs(ReplicatedStorage:GetDescendants()) do
+        if ev2:IsA("RemoteEvent") then
+            spamRemote = ev2
+            return spamRemote
+        end
+    end
+    return nil
+end
+task.spawn(findSpamRemote)
+local function loadConfig()
+    local ok, body = pcall( function ()
+        if isfile and isfile(CONFIG_FILE) then
+            return readfile(CONFIG_FILE)
+        end
+        return nil
+    end)
+    if ok and type(body) == "string" and body ~= "" then
+        local ok2, data = pcall( function ()
+            return HttpService:JSONDecode(body)
+        end)
+        if ok2 and type(data) == "table" then
+            return data
+        end
+    end
+    return { }
+end
+local config = loadConfig()
+local function saveConfigKey(key, value)
+    config[key] = value
+    local ok3, json = pcall( function ()
+        return HttpService:JSONEncode(config)
+    end)
+    if ok3 and type(json) == "string" and type(writefile) == "function" then
+        pcall(writefile, CONFIG_FILE, json)
+    end
+end
+local power = math.clamp(tonumber(config.value) or DEFAULT_POWER, MIN_POWER, MAX_POWER)
+local MAIN_POS = UDim2.new(0.5, 0, 0.14, 0)
+local function parseBind(raw, input)
+    if type(raw) == "string" and raw ~= "" then
+        local kind, name = raw:match("^(%a+):(.+)$")
+        if kind == "KeyCode" and Enum.KeyCode[name] then
+            return { kind = "KeyCode", value = Enum.KeyCode[name], name = name}
+        elseif kind == "UserInputType" and Enum.UserInputType[name] then
+            return { kind = "UserInputType", value = Enum.UserInputType[name], name = name}
+        elseif Enum.KeyCode[raw] then
+            return { kind = "KeyCode", value = Enum.KeyCode[raw], name = raw}
+        end
+    end
+    return { kind = "KeyCode", value = input, name = input.Name}
+end
+local function bindToString(bind)
+    return bind.kind .. ":" .. bind.name
+end
+local function bindMatches(fallback, p1)
+    if not fallback then
+        return false
+    end
+    if fallback.kind == "KeyCode" then
+        return p1.KeyCode == fallback.value
+    end
+    if fallback.kind == "UserInputType" then
+        return p1.UserInputType == fallback.value
+    end
+    return false
+end
+local defaultPacketKey = (config.keybind and Enum.KeyCode[config.keybind]) or DEFAULT_PACKET_KEY
+local packetBind = parseBind(config.bindPacket or config.keybindPacket, defaultPacketKey)
+local cframeBind = parseBind(config.bindCFrame or config.keybindCFrame, DEFAULT_CFRAME_KEY)
+local locked = false
+local cframeStuds = math.clamp(tonumber(config.cframeStuds) or 8, 0.1, 100)
+local cframeDelay = math.clamp(tonumber(config.cframeDelay) or 0.1, 0.01, 5)
+local cframeOn = config.cframeOn == true
+local autoResetOn = config.autoResetOn == true
+local uiScale = math.clamp(tonumber(config.uiScale) or 0.85, 0.55, 1.25)
+local menuWidth = math.clamp(tonumber(config.menuWidth) or 280, 220, 450)
+local activeTab = "MAIN"
+local col_45_135_255 = Color3.fromRGB(45, 135, 255)
+local col_24_72_145 = Color3.fromRGB(24, 72, 145)
+local col_7_11_20 = Color3.fromRGB(7, 11, 20)
+local col_12_19_34 = Color3.fromRGB(12, 19, 34)
+local col_18_29_52 = Color3.fromRGB(18, 29, 52)
+local col_238_246_255 = Color3.fromRGB(238, 246, 255)
+local col_130_160_200 = Color3.fromRGB(130, 160, 200)
+local col_20_34_60 = Color3.fromRGB(20, 34, 60)
+local col_65_215_130 = Color3.fromRGB(65, 215, 130)
+local col_7_22_14 = Color3.fromRGB(7, 22, 14)
+local col_240_65_85 = Color3.fromRGB(240, 65, 85)
+local function newInstance(className, props)
+    local new2 = Instance.new(className)
+    for k4, v in pairs(props or { }) do
+        new2[k4] = v
+    end
+    return new2
+end
+local function addCorner(parent, radius)
+    newInstance("UICorner", { CornerRadius = UDim.new(0, radius or 10), Parent = parent})
+end
+local function addStroke(parent2, color, thickness, transparency)
+    return newInstance("UIStroke", { Color = color or col_45_135_255, Thickness = thickness or 1.2, Transparency = transparency or 0.25, Parent = parent2,})
+end
+local function tween(obj, props2, time, style, direction)
+    if not obj or not obj.Parent then
+        return
+    end
+    local tweenInfo = TweenInfo.new(time or 0.22, style or Enum.EasingStyle.Quint, direction or Enum.EasingDirection.Out)
+    local tweenObj = TweenService:Create(obj, tweenInfo, props2)
+    tweenObj:Play()
+    return tweenObj
+end
+local function addPressEffect(btn, pressScale)
+    if not btn then
+        return
+    end
+    local scaleObj = newInstance("UIScale", { Scale = 1, Parent = btn})
+    local pressScale2 = pressScale or 0.95
+    btn.InputBegan:Connect( function (input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            tween(scaleObj, { Scale = pressScale2}, 0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        end
+    end)
+    btn.InputEnded:Connect( function (input2)
+        if input2.UserInputType == Enum.UserInputType.MouseButton1 or input2.UserInputType == Enum.UserInputType.Touch then
+            tween(scaleObj, { Scale = 1}, 0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        end
+    end)
+    return scaleObj
+end
+local function getGuiParent()
+    local ok, hui = pcall( function ()
+        return gethui and gethui()
+    end)
+    if ok and hui then
+        return hui
+    end
+    local ok2 = pcall( function ()
+        return CoreGui.Name
+    end)
+    if ok2 then
+        return CoreGui
+    end
+    return localplayer:WaitForChild("PlayerGui")
+end
+pcall( function ()
+    local guiParent = getGuiParent()
+    local existing = guiParent:FindFirstChild("HussXXPacketLagger")
+    if existing then
+        existing:Destroy()
+    end
+end)
+local guiActive = true
+local headTag = nil
+local function destroyHeadTag()
+    if headTag then
+        pcall( function ()
+            headTag:Destroy()
+        end)
+        headTag = nil
+    end
+end
+local function attachHeadTag(character5)
+    destroyHeadTag()
+    if not guiActive or not character5 then
+        return
+    end
+    local head = character5:FindFirstChild("Head") or character5:WaitForChild("Head", 5)
+    if not guiActive or not head or not head:IsA("BasePart") then
+        return
+    end
+    local oldTag = head:FindFirstChild("HussXXHeadTag")
+    if oldTag then
+        oldTag:Destroy()
+    end
+    local billboard = newInstance("BillboardGui", { Name = "HussXXHeadTag", Adornee = head, Size = UDim2.fromOffset(260, 28), StudsOffset = Vector3.new(0, 2.6, 0), AlwaysOnTop = true, MaxDistance = 120, ResetOnSpawn = false, Parent = head,})
+    newInstance("TextLabel", { Name = "TagLabel", Size = UDim2.fromScale(1, 1), BackgroundColor3 = col_7_11_20, BackgroundTransparency = 0.25, Text = WATERMARK_TEXT, Font = Enum.Font.GothamBlack, TextSize = 11, TextColor3 = col_240_65_85, TextStrokeColor3 = Color3.fromRGB(0, 0, 0), TextStrokeTransparency = 0.2, TextScaled = false, Parent = billboard,})
+    addCorner(billboard:FindFirstChild("TagLabel"), 8)
+    addStroke(billboard:FindFirstChild("TagLabel"), col_240_65_85, 1, 0.45)
+    headTag = billboard
+end
+local screenGui = newInstance("ScreenGui", { Name = "HussXXPacketLagger", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 2147483000,})
+local TOP_H = 58
+local CATEGORY_H = 32
+local PANEL_H = 160
+local function topBarHeight()
+    return TOP_H
+end
+local ARROW_BAR_H = 32.5
+local function totalHeight()
+    return topBarHeight() + 1 + CATEGORY_H + PANEL_H + ARROW_BAR_H
+end
+local mainFrame = newInstance("Frame", { Name = "Main", AnchorPoint = Vector2.new(0.5, 0), Position = MAIN_POS, Size = UDim2.fromOffset(menuWidth, totalHeight()), BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, Active = true, ClipsDescendants = true, Parent = screenGui,})
+addCorner(mainFrame, 16)
+addStroke(mainFrame, col_45_135_255, 1.4, 0.2)
+local guiScale = newInstance("UIScale", { Scale = uiScale, Parent = mainFrame})
+local topBar = newInstance("Frame", { Name = "TopBar", Size = UDim2.new(1, 0, 0, topBarHeight()), Position = UDim2.fromOffset(0, 0), BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, Active = true, ZIndex = 6, Parent = mainFrame,})
+addCorner(topBar, 16)
+newInstance("Frame", { Size = UDim2.new(1, 0, 0, 10), Position = UDim2.new(0, 0, 1, -10), BackgroundColor3 = col_7_11_20, BorderSizePixel = 0, ZIndex = 5, Parent = topBar,})
+-- Top title removed.
+local BANNER_INSET = 6 -- same px gap as the lower outline below (OUTLINE_INSET)
+local bannerFrame = newInstance("Frame", { Name = "BannerFrame", Position = UDim2.new(0, BANNER_INSET, 0, BANNER_INSET), Size = UDim2.new(1, -BANNER_INSET * 2, 1, -BANNER_INSET * 2), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 7, Parent = topBar,})
+addCorner(bannerFrame, 14)
+addStroke(bannerFrame, col_45_135_255, 1.4, 0.2)
+-- Image is sized 2px taller than the frame on top and bottom, so BannerFrame's clip
+-- hides (removes from view) the top 2px and bottom 2px of the banner art without needing
+-- to edit the original asset file itself.
+local topBanner = newInstance("ImageLabel", { Name = "TopBanner", Image = "rbxassetid://86931723719824", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 4), Position = UDim2.new(0, 0, 0, -2), ScaleType = Enum.ScaleType.Crop, ZIndex = 7, Parent = bannerFrame,})
+local minimized = false
+local expandedPosition = mainFrame.Position
+-- Lock button removed.
+local separator = newInstance("Frame", { Name = "Separator", Position = UDim2.fromOffset(0, topBarHeight()), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = col_24_72_145, BorderSizePixel = 0, BackgroundTransparency = 0.25, ZIndex = 7, Parent = mainFrame,})
+-- Second blue outline, wrapping everything below the banner/top bar.
+local OUTLINE_INSET = 6
+local lowerOutline = newInstance("Frame", { Name = "LowerOutline", Position = UDim2.new(0, OUTLINE_INSET, 0, topBarHeight() + OUTLINE_INSET), Size = UDim2.new(1, -OUTLINE_INSET * 2, 1, -(topBarHeight() + OUTLINE_INSET * 2)), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 7, Parent = mainFrame,})
+addStroke(lowerOutline, col_45_135_255, 1.4, 0.2)
+addCorner(lowerOutline, 14)
+local miniBar = newInstance("Frame", { Name = "MiniPacketBar", Position = UDim2.fromOffset(8, 42), Size = UDim2.new(1, -16, 0, 32), BackgroundColor3 = col_12_19_34, BorderSizePixel = 0, Visible = false, ZIndex = 10, Parent = mainFrame,})
+addCorner(miniBar, 10)
+addStroke(miniBar, col_45_135_255, 1, 0.25)
+local miniButton = newInstance("TextButton", { Name = "MiniPacketBtn", Size = UDim2.fromScale(1, 1), BackgroundColor3 = col_18_29_52, Text = "HUSSXX PACKET LAGGER: OFF", TextSize = 11, Font = Enum.Font.GothamBlack, TextColor3 = col_45_135_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 11, Parent = miniBar,})
+addCorner(miniButton, 10)
+addPressEffect(miniButton, 0.96)
+-- Full-width clickable column: tapping anywhere across this bottom strip toggles
+-- minimize/maximize, in both the minimized and maximized states (not just the small glyph).
+local arrowButton = newInstance("TextButton", { Name = "ExpandCollapseArrow", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, ARROW_BAR_H), BackgroundTransparency = 1, Text = "v", TextSize = 20, Font = Enum.Font.GothamBold, TextColor3 = col_45_135_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 12, Parent = mainFrame,})
+addPressEffect(arrowButton, 0.96)
+local categoryRow = newInstance("Frame", { Name = "CategoryRow", Position = UDim2.fromOffset(0, topBarHeight() + 1), Size = UDim2.new(1, 0, 0, CATEGORY_H), BackgroundTransparency = 1, ZIndex = 5, Parent = mainFrame,})
+local tabMain = newInstance("TextButton", { Position = UDim2.new(0, 10, 0.5, -11), Size = UDim2.new(0.5, -14, 0, 22), BackgroundColor3 = col_45_135_255, Text = "MAIN", TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = col_7_11_20, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 6, Parent = categoryRow,})
+addCorner(tabMain, 8)
+addPressEffect(tabMain, 0.95)
+local tabSettings = newInstance("TextButton", { Position = UDim2.new(0.5, 4, 0.5, -11), Size = UDim2.new(0.5, -14, 0, 22), BackgroundColor3 = col_18_29_52, Text = "SETTINGS", TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = col_130_160_200, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 6, Parent = categoryRow,})
+addCorner(tabSettings, 8)
+addPressEffect(tabSettings, 0.95)
+local function panelY()
+    return topBarHeight() + 1 + CATEGORY_H
+end
+local mainPanel = newInstance("Frame", { Name = "MainPanel", Position = UDim2.fromOffset(0, panelY()), Size = UDim2.new(1, 0, 0, PANEL_H), BackgroundTransparency = 1, Visible = true, ZIndex = 3, Parent = mainFrame,})
+local spamOn = false
+local mainToggle = newInstance("TextButton", { Name = "MainToggle", Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 0, 50), BackgroundColor3 = col_18_29_52, Text = "OFF", TextSize = 22, Font = Enum.Font.GothamBlack, TextColor3 = col_45_135_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 4, Parent = mainPanel,})
+addCorner(mainToggle, 16)
+addStroke(mainToggle, col_45_135_255, 1.1, 0.45)
+addPressEffect(mainToggle, 0.96)
+local toggleStroke = newInstance("UIStroke", { Color = col_45_135_255, Thickness = 2.5, Transparency = 0, Parent = mainToggle,})
+task.spawn( function ()
+    local pulse = 0
+    while guiActive do
+        pulse = pulse + 0.05
+        toggleStroke.Transparency = 0.3 + 0.3 * math.sin(pulse * 3)
+        toggleStroke.Thickness = 2 + 1.5 * math.abs(math.sin(pulse * 2))
+        task.wait(0.03)
+    end
+end)
+local powerBoxFrame = newInstance("Frame", { Name = "PowerBox", Position = UDim2.new(0, 10, 0, 62), Size = UDim2.new(1, -20, 0, 38), BackgroundColor3 = col_12_19_34, BorderSizePixel = 0, ZIndex = 4, Parent = mainPanel,})
+addCorner(powerBoxFrame, 12)
+addStroke(powerBoxFrame, col_24_72_145, 1.1, 0.25)
+local powerLabel = newInstance("TextLabel", { Position = UDim2.new(0, 14, 0, 0), Size = UDim2.new(0.6, 0, 1, 0), BackgroundTransparency = 1, Text = "HUSSXX POWER", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = col_238_246_255, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5, Parent = powerBoxFrame,})
+local currentPower = power
+local powerInput = newInstance("TextBox", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = col_7_11_20, Text = formatPower(power), Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = col_45_135_255, TextXAlignment = Enum.TextXAlignment.Center, ClearTextOnFocus = false, BorderSizePixel = 0, ZIndex = 6, Parent = powerBoxFrame,})
+addCorner(powerInput, 8)
+newInstance("TextLabel", { Position = UDim2.new(0, 10, 0, 108), Size = UDim2.fromOffset(60, 14), BackgroundTransparency = 1, Text = "KEYBIND", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = col_130_160_200, ZIndex = 4, Parent = mainPanel,})
+local keybindButton = newInstance("TextButton", { Position = UDim2.new(0, 10, 0, 124), Size = UDim2.fromOffset(80, 30), BackgroundColor3 = col_12_19_34, Text = packetBind.name, TextSize = 12, Font = Enum.Font.GothamBold, TextColor3 = col_238_246_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 5, Parent = mainPanel,})
+addCorner(keybindButton, 9)
+addStroke(keybindButton, col_24_72_145, 1, 0.25)
+addPressEffect(keybindButton, 0.94)
+newInstance("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 108), Size = UDim2.fromOffset(120, 14), BackgroundTransparency = 1, Text = "STATUS", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = col_130_160_200, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 4, Parent = mainPanel,})
+local statusLabel = newInstance("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 124), Size = UDim2.fromOffset(100, 30), BackgroundColor3 = col_12_19_34, Text = "● INACTIVE", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = col_130_160_200, TextXAlignment = Enum.TextXAlignment.Center, BorderSizePixel = 0, ZIndex = 5, Parent = mainPanel,})
+addCorner(statusLabel, 9)
+addStroke(statusLabel, col_24_72_145, 1, 0.25)
+local function setStatus(on)
+    if on then
+        statusLabel.Text = "● ACTIVE"
+        tween(statusLabel, { TextColor3 = col_65_215_130, BackgroundColor3 = Color3.fromRGB(12, 32, 22),}, 0.2)
+    else
+        statusLabel.Text = "● INACTIVE"
+        tween(statusLabel, { TextColor3 = col_130_160_200, BackgroundColor3 = col_12_19_34,}, 0.2)
+    end
+end
+local settingsPanel = newInstance("ScrollingFrame", { Name = "SettingPanel", Position = UDim2.fromOffset(0, panelY()), Size = UDim2.new(1, 0, 0, PANEL_H), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = col_45_135_255, CanvasSize = UDim2.fromOffset(0, 195), Visible = false, ZIndex = 3, Parent = mainFrame,})
+local function makeSettingRow(title, y, valueText)
+    newInstance("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, y), Size = UDim2.new(1, -28, 0, 13), Text = title, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = col_45_135_255, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4, Parent = settingsPanel,})
+    local rowFrame = newInstance("Frame", { Position = UDim2.fromOffset(14, y + 15), Size = UDim2.new(1, -28, 0, 30), BackgroundColor3 = col_12_19_34, BorderSizePixel = 0, ZIndex = 4, Parent = settingsPanel,})
+    addCorner(rowFrame, 10)
+    addStroke(rowFrame, col_24_72_145, 1, 0.25)
+    local minusBtn = newInstance("TextButton", { Position = UDim2.fromOffset(6, 4), Size = UDim2.fromOffset(28, 22), BackgroundColor3 = col_18_29_52, Text = "−", TextSize = 16, Font = Enum.Font.GothamBold, TextColor3 = col_238_246_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 5, Parent = rowFrame,})
+    addCorner(minusBtn, 7)
+    addPressEffect(minusBtn, 0.9)
+    local plusBtn = newInstance("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 4), Size = UDim2.fromOffset(28, 22), BackgroundColor3 = col_18_29_52, Text = "+", TextSize = 16, Font = Enum.Font.GothamBold, TextColor3 = col_238_246_255, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 5, Parent = rowFrame,})
+    addCorner(plusBtn, 7)
+    addPressEffect(plusBtn, 0.9)
+    local valueLabel = newInstance("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.fromOffset(110, 22), BackgroundTransparency = 1, Text = valueText, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = col_238_246_255, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5, Parent = rowFrame,})
+    return minusBtn, plusBtn, valueLabel
+end
+local sizeMinus, sizePlus, sizeLabel = makeSettingRow("MENU SIZE", 8, math.floor(uiScale * 100) .. "%")
+local autoResetEnabled = false
+local resetting = false
+local resetDelay = 1.5
+local healthConn = nil
+newInstance("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 116), Size = UDim2.new(1, -28, 0, 14), Text = "AUTO RESET", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = col_45_135_255, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4, Parent = settingsPanel,})
+local autoResetButton = newInstance("TextButton", { Name = "AutoResetFromDie", Position = UDim2.fromOffset(14, 134), Size = UDim2.new(1, -28, 0, 34), BackgroundColor3 = col_18_29_52, Text = "AUTO RESET  ·  OFF", TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = col_130_160_200, AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 5, Parent = settingsPanel,})
+addCorner(autoResetButton, 10)
+addStroke(autoResetButton, col_24_72_145, 1.1, 0.25)
+addPressEffect(autoResetButton, 0.96)
+local function switchTab(tabName)
+    activeTab = tabName
+    local isMain = tabName == "MAIN"
+    tween(tabMain, { BackgroundColor3 = isMain and col_45_135_255 or col_18_29_52, TextColor3 = isMain and col_7_11_20 or col_130_160_200,}, 0.18)
+    tween(tabSettings, { BackgroundColor3 = not isMain and col_45_135_255 or col_18_29_52, TextColor3 = not isMain and col_7_11_20 or col_130_160_200,}, 0.18)
+    if isMain then
+        settingsPanel.Visible = false
+        mainPanel.Visible = true
+        mainPanel.Position = UDim2.fromOffset(-16, panelY())
+        tween(mainPanel, { Position = UDim2.fromOffset(0, panelY())}, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    else
+        mainPanel.Visible = false
+        settingsPanel.Visible = true
+        settingsPanel.Position = UDim2.fromOffset(16, panelY())
+        tween(settingsPanel, { Position = UDim2.fromOffset(0, panelY())}, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    end
+end
+tabMain.Activated:Connect( function ()
+    switchTab("MAIN")
+end)
+tabSettings.Activated:Connect( function ()
+    switchTab("SETTING")
+end)
+local spamRunning = false
+local spamThread = nil
+local captureTarget = nil
+local captureConn = nil
+local captureCooldown = 0
+local connections = { }
+local function applyPowerInput()
+    local value = parsePower(powerInput.Text)
+    value = math.clamp(math.floor(value or currentPower or DEFAULT_POWER), MIN_POWER, MAX_POWER)
+    currentPower = value
+    powerInput.Text = formatPower(value)
+    return value
+end
+local function stopSpam()
+    spamRunning = false
+    if spamThread then
+        pcall(task.cancel, spamThread);
+        spamThread = nil
+    end
+end
+local spamPayload = table.create(power, function ()
+end)
+local function startSpam()
+    if spamRunning or not guiActive then
+        return
+    end
+    local remote = findSpamRemote()
+    if not remote then
+        return
+    end
+    spamRunning = true
+    if not spamPayload then
+        spamPayload = table.create(currentPower, function ()
+        end)
+    end
+    local sendAccum = 0
+    spamThread = task.spawn( function ()
+        while spamRunning and guiActive do
+            local remote2 = findSpamRemote()
+            if remote2 then
+                local payload = spamPayload
+                sendAccum = sendAccum + 1.4
+                local sendCount = math.floor(sendAccum)
+                sendAccum = sendAccum - sendCount
+                for sendIndex = 1, sendCount do
+                    pcall( function ()
+                        remote2:FireServer(payload)
+                    end)
+                end
+            end
+            task.wait(0.01)
+        end
+    end)
+end
+local function hussxxPacketLaggerOn()
+    mainToggle.Text = spamOn and "ON" or "OFF"
+    tween(mainToggle, { BackgroundColor3 = spamOn and col_65_215_130 or col_18_29_52, TextColor3 = spamOn and col_7_22_14 or col_45_135_255,}, 0.2)
+    miniButton.Text = spamOn and "HUSSXX PACKET LAGGER: ON" or "HUSSXX PACKET LAGGER: OFF"
+    tween(miniButton, { BackgroundColor3 = spamOn and col_65_215_130 or col_18_29_52, TextColor3 = spamOn and col_7_22_14 or col_45_135_255,}, 0.2)
+    setStatus(spamOn)
+end
+local function setSpamEnabled(p2)
+    spamOn = p2 and true or false
+    if spamOn then
+        applyPowerInput()
+        spamPayload = table.create(currentPower, function ()
+        end)
+        startSpam()
+    else
+        stopSpam()
+    end
+    hussxxPacketLaggerOn()
+end
+local cframeRunning = false
+local cframeSession = 0
+local function getCharacter()
+    return localplayer.Character
+end
+local function getRootPart()
+    local character = getCharacter()
+    return character and character:FindFirstChild("HumanoidRootPart")
+end
+local function getHumanoidAndRoot()
+    local character2 = getCharacter()
+    if not character2 then
+        return nil, nil
+    end
+    return character2:FindFirstChildOfClass("Humanoid"), character2:FindFirstChild("HumanoidRootPart")
+end
+local function stopCframeLoop()
+    cframeRunning = false
+end
+local function startCframeLoop()
+    if cframeRunning or not guiActive then
+        return
+    end
+    cframeRunning = true
+    cframeSession = cframeSession + 1
+    local sessionId = cframeSession
+    task.spawn( function ()
+        while cframeRunning and cframeSession == sessionId and guiActive do
+            if spamOn and cframeOn then
+                local humanoid, rootPart = getHumanoidAndRoot()
+                if humanoid and rootPart and humanoid.Health > 0 then
+                    rootPart.CFrame = rootPart.CFrame + (rootPart.CFrame.LookVector * cframeStuds)
+                end
+            end
+            task.wait(cframeDelay)
+        end
+    end)
+end
+local function refreshAutoResetUi()
+    local labelText = autoResetEnabled and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+    autoResetButton.Text = labelText
+    tween(autoResetButton, { BackgroundColor3 = autoResetEnabled and col_65_215_130 or col_18_29_52, TextColor3 = autoResetEnabled and col_7_22_14 or col_130_160_200,}, 0.2)
+end
+local function instaReset()
+    if resetting then
+        return
+    end
+    resetting = true
+    local savedBgColor = autoResetButton.BackgroundColor3
+    local savedTextColor = autoResetButton.TextColor3
+    autoResetButton.BackgroundColor3 = col_240_65_85
+    autoResetButton.TextColor3 = col_238_246_255
+    autoResetButton.BackgroundTransparency = 0
+    autoResetButton.TextStrokeTransparency = 1
+    autoResetButton.Text = "INSTA RESET!"
+    local character3 = getCharacter()
+    if not character3 then
+        resetting = false
+        autoResetButton.Text = autoResetEnabled and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetButton.BackgroundTransparency = 0
+        autoResetButton.TextStrokeTransparency = 1
+        autoResetButton.BackgroundColor3 = savedBgColor
+        autoResetButton.TextColor3 = savedTextColor
+        return
+    end
+    local humanoid2 = character3:FindFirstChildOfClass("Humanoid")
+    local rootPart2 = getRootPart()
+    if not rootPart2 then
+        resetting = false
+        autoResetButton.Text = autoResetEnabled and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetButton.BackgroundTransparency = 0
+        autoResetButton.TextStrokeTransparency = 1
+        autoResetButton.BackgroundColor3 = savedBgColor
+        autoResetButton.TextColor3 = savedTextColor
+        return
+    end
+    local camera = Workspace.CurrentCamera
+    if camera then
+        camera.CameraType = Enum.CameraType.Scriptable
+        camera.CFrame = CFrame.new(-337.938599, -0.585044861, 106.739204, 0.133411571, -0.379638135, 0.915465117, 0, 0.923722506, 0.383062422, -0.991060734, -0.0511049591, 0.123235278)
+        camera.Focus = CFrame.new(-349.381927, -5.37332535, 105.198761, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+        task.delay(0.1, function ()
+            if camera then
+                camera.CameraType = Enum.CameraType.Custom
+                camera.CameraSubject = humanoid2
+            end
+        end)
+    end
+    if humanoid2 then
+        humanoid2.BreakJointsOnDeath = true
+        humanoid2.PlatformStand = true
+        humanoid2:ChangeState(Enum.HumanoidStateType.Physics)
+    end
+    rootPart2.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+    rootPart2.AssemblyLinearVelocity = Vector3.new(0, 1000000, 0)
+    task.delay(resetDelay, function ()
+        resetting = false
+        autoResetButton.Text = autoResetEnabled and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetButton.BackgroundTransparency = 0
+        autoResetButton.TextStrokeTransparency = 1
+        refreshAutoResetUi()
+    end)
+end
+local function watchHealth(character4)
+    if healthConn then
+        pcall( function ()
+            healthConn:Disconnect()
+        end)
+        healthConn = nil
+    end
+    if not autoResetEnabled or not character4 then
+        return
+    end
+    local humanoid3 = character4:FindFirstChildOfClass("Humanoid") or character4:WaitForChild("Humanoid", 5)
+    if not humanoid3 or not autoResetEnabled then
+        return
+    end
+    if humanoid3.Health > 0 and humanoid3.Health < 10 then
+        instaReset()
+    end
+    healthConn = humanoid3.HealthChanged:Connect( function (health)
+        if autoResetEnabled and health > 0 and health < 10 then
+            instaReset()
+        end
+    end)
+end
+local function setAutoReset(enabled)
+    autoResetEnabled = enabled and true or false
+    if autoResetEnabled then
+        watchHealth(localplayer.Character)
+    else
+        if healthConn then
+            pcall( function ()
+                healthConn:Disconnect()
+            end)
+            healthConn = nil
+        end
+    end
+    refreshAutoResetUi()
+    saveConfigKey("autoResetOn", autoResetEnabled)
+end
+autoResetButton.Activated:Connect( function ()
+    setAutoReset(not autoResetEnabled)
+end)
+local function cancelCapture()
+    captureTarget = nil
+    if captureConn then
+        captureConn:Disconnect();
+        captureConn = nil
+    end
+    keybindButton.Text = packetBind.name
+    tween(keybindButton, { BackgroundColor3 = col_12_19_34, TextColor3 = col_238_246_255,}, 0.18)
+end
+local function bindFromInput(input3)
+    if input3.KeyCode ~= Enum.KeyCode.Unknown then
+        return { kind = "KeyCode", value = input3.KeyCode, name = input3.KeyCode.Name}
+    end
+    local userInputType = input3.UserInputType
+    if userInputType == Enum.UserInputType.MouseButton3 or userInputType == Enum.UserInputType.MouseButton4 or userInputType == Enum.UserInputType.MouseButton5 then
+        return { kind = "UserInputType", value = userInputType, name = userInputType.Name}
+    end
+    return nil
+end
+local function startKeybindCapture(which, btn3)
+    if captureTarget == which then
+        cancelCapture()
+        return
+    end
+    cancelCapture()
+    captureTarget = which
+    captureCooldown = os.clock() + 0.05
+    btn3.Text = "..."
+    tween(btn3, { BackgroundColor3 = col_45_135_255, TextColor3 = col_7_11_20,}, 0.15)
+    captureConn = UserInputService.InputBegan:Connect( function (input4)
+        if captureTarget ~= which then
+            return
+        end
+        if os.clock() < captureCooldown then
+            return
+        end
+        if input4.KeyCode == Enum.KeyCode.Escape then
+            cancelCapture()
+            return
+        end
+        local newBind = bindFromInput(input4)
+        if not newBind then
+            return
+        end
+        if which == "packet" then
+            packetBind = newBind
+            saveConfigKey("bindPacket", bindToString(newBind))
+        end
+        captureCooldown = os.clock() + 0.08
+        cancelCapture()
+    end)
+end
+keybindButton.Activated:Connect( function ()
+    startKeybindCapture("packet", keybindButton)
+end)
+powerInput.FocusLost:Connect( function ()
+    applyPowerInput()
+    spamPayload = table.create(currentPower, function ()
+    end)
+    saveConfigKey("value", currentPower)
+end)
+mainToggle.Activated:Connect( function ()
+    if captureTarget then
+        cancelCapture()
+    end
+    setSpamEnabled(not spamOn)
+end)
+miniButton.Activated:Connect( function ()
+    if captureTarget then
+        cancelCapture()
+    end
+    setSpamEnabled(not spamOn)
+end)
+local function relayout(animate)
+    local topH = topBarHeight()
+    local panelY = topH + 1 + CATEGORY_H
+    local targetHeight = minimized and (topH + 40 + ARROW_BAR_H) or totalHeight()
+    if animate then
+        tween(topBar, { Size = UDim2.new(1, 0, 0, topH)}, 0.2)
+        tween(separator, { Position = UDim2.fromOffset(0, topH)}, 0.2)
+        tween(categoryRow, { Position = UDim2.fromOffset(0, topH + 1)}, 0.2)
+        tween(mainPanel, { Position = UDim2.fromOffset(0, panelY)}, 0.2)
+        tween(settingsPanel, { Position = UDim2.fromOffset(0, panelY)}, 0.2)
+        tween(miniBar, { Position = UDim2.fromOffset(8, topH + 4)}, 0.2)
+        tween(mainFrame, { Size = UDim2.fromOffset(menuWidth, targetHeight)}, 0.22)
+    else
+        topBar.Size = UDim2.new(1, 0, 0, topH)
+        separator.Position = UDim2.fromOffset(0, topH)
+        categoryRow.Position = UDim2.fromOffset(0, topH + 1)
+        mainPanel.Position = UDim2.fromOffset(0, panelY)
+        settingsPanel.Position = UDim2.fromOffset(0, panelY)
+        miniBar.Position = UDim2.fromOffset(8, topH + 4)
+        mainFrame.Size = UDim2.fromOffset(menuWidth, targetHeight)
+    end
+end
+local function setMinimized(mini)
+    mini = mini and true or false
+    if minimized == mini then
+        return
+    end
+
+    if mini then
+        expandedPosition = mainFrame.Position
+        minimized = true
+        arrowButton.Text = "^"
+        miniBar.Visible = true
+        miniBar.Position = UDim2.fromOffset(8, topBarHeight() + 10)
+        -- Keep the contents present while the frame glides closed.
+        tween(miniBar, { Position = UDim2.fromOffset(8, topBarHeight() + 4) }, 0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        local closeTween = tween(mainFrame, {
+            Size = UDim2.fromOffset(menuWidth, topBarHeight() + 40 + ARROW_BAR_H),
+            Position = expandedPosition
+        }, 0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+        if closeTween then
+            closeTween.Completed:Connect(function()
+                if minimized then
+                    categoryRow.Visible = false
+                    mainPanel.Visible = false
+                    settingsPanel.Visible = false
+                end
+            end)
+        end
+    else
+        minimized = false
+        arrowButton.Text = "v"
+        categoryRow.Visible = true
+        miniBar.Visible = false
+        switchTab(activeTab)
+        tween(mainFrame, {
+            Size = UDim2.fromOffset(menuWidth, totalHeight()),
+            Position = expandedPosition
+        }, 0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+    end
+end
+arrowButton.Activated:Connect(function()
+    setMinimized(not minimized)
+end)
+local function adjustUiScale(delta)
+    uiScale = math.clamp(uiScale + delta, 0.55, 1.25)
+    guiScale.Scale = uiScale
+    sizeLabel.Text = math.floor(uiScale * 100) .. "%"
+    saveConfigKey("uiScale", uiScale)
+end
+sizeMinus.Activated:Connect( function ()
+    adjustUiScale(-0.05)
+end)
+sizePlus.Activated:Connect( function ()
+    adjustUiScale(0.05)
+end)
+local packetKeyDebounce = false
+connections[#connections + 1] = UserInputService.InputBegan:Connect( function (input5)
+    if captureTarget then
+        return
+    end
+    if os.clock() < captureCooldown then
+        return
+    end
+    if UserInputService:GetFocusedTextBox() then
+        return
+    end
+    if bindMatches(packetBind, input5) and not packetKeyDebounce then
+        packetKeyDebounce = true
+        setSpamEnabled(not spamOn)
+        task.delay(0.18, function ()
+            packetKeyDebounce = false
+        end)
+    end
+end)
+do
+    local dragging, dragInput, dragStart, dragStartPos
+    topBar.InputBegan:Connect( function (input6)
+        if locked then
+            return
+        end
+        if input6.UserInputType == Enum.UserInputType.MouseButton1 or input6.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input6.Position
+            dragStartPos = mainFrame.Position
+            dragInput = input6
+        end
+    end)
+    topBar.InputChanged:Connect( function (input7)
+        if input7.UserInputType == Enum.UserInputType.MouseMovement or input7.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input7
+        end
+    end)
+    connections[#connections + 1] = UserInputService.InputChanged:Connect( function (input8)
+        if dragging and not locked and dragInput and input8 == dragInput then
+            local dragDelta = input8.Position - dragStart
+            mainFrame.Position = UDim2.new(dragStartPos.X.Scale, dragStartPos.X.Offset + dragDelta.X, dragStartPos.Y.Scale, dragStartPos.Y.Offset + dragDelta.Y)
+        end
+    end)
+    connections[#connections + 1] = UserInputService.InputEnded:Connect( function (input9)
+        if input9 == dragInput or input9.UserInputType == Enum.UserInputType.MouseButton1 or input9.UserInputType == Enum.UserInputType.Touch then
+            if dragging and not locked then
+                saveConfigKey("pos", { mainFrame.Position.X.Scale, mainFrame.Position.X.Offset, mainFrame.Position.Y.Scale, mainFrame.Position.Y.Offset})
+            end
+            dragging = false
+            dragInput = nil
+        end
+    end)
+end
+connections[#connections + 1] = localplayer.CharacterAdded:Connect( function (character6)
+    task.spawn(attachHeadTag, character6)
+    if autoResetEnabled then
+        task.wait(0.1)
+        watchHealth(character6)
+    end
+end)
+local function shutdown()
+    guiActive = false
+    destroyHeadTag()
+    stopSpam()
+    stopCframeLoop()
+    cancelCapture()
+    if healthConn then
+        pcall( function ()
+            healthConn:Disconnect()
+        end);
+        healthConn = nil
+    end
+    for k12, conn in ipairs(connections) do
+        pcall( function ()
+            conn:Disconnect()
+        end)
+    end
+    table.clear(connections)
+    pcall( function ()
+        screenGui:Destroy()
+    end)
+end
+screenGui.AncestryChanged:Connect( function (child, parent3)
+    if not parent3 then
+        shutdown()
+    end
+end)
+relayout(false)
+switchTab("MAIN")
+hussxxPacketLaggerOn()
+refreshAutoResetUi()
+if localplayer.Character then
+    task.spawn(attachHeadTag, localplayer.Character)
+end
+if cframeOn then
+    startCframeLoop()
+end
+if autoResetOn then
+    setAutoReset(true)
+end
+local function writeFullConfig()
+    config.value = currentPower
+    config.pos = { mainFrame.Position.X.Scale, mainFrame.Position.X.Offset, mainFrame.Position.Y.Scale, mainFrame.Position.Y.Offset}
+    config.locked = false
+    config.cframeStuds = cframeStuds
+    config.cframeDelay = cframeDelay
+    config.cframeOn = cframeOn
+    config.autoResetOn = autoResetEnabled
+    config.uiScale = uiScale
+    config.menuWidth = menuWidth
+    config.bindPacket = bindToString(packetBind)
+    config.bindCFrame = bindToString(cframeBind)
+    local ok3, json = pcall( function ()
+        return HttpService:JSONEncode(config)
+    end)
+    if ok3 and type(json) == "string" and type(writefile) == "function" then
+        pcall(writefile, CONFIG_FILE, json)
+    end
+end
+writeFullConfig()
+screenGui.Parent = getGuiParent()
+guiScale.Scale = uiScale
